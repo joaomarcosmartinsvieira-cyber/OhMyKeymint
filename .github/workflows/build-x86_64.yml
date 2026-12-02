@@ -1,0 +1,49 @@
+name: Build x86_64
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust x86_64-linux-android
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r27c
+
+      - name: Build BoringSSL x86_64
+        run: |
+          git clone --depth=1 https://boringssl.googlesource.com/boringssl /tmp/boringssl
+          cmake -S /tmp/boringssl -B "$HOME/.cargo/boringssl/build-x86_64" \
+            -DANDROID_ABI=x86_64 \
+            -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_TOOLCHAIN_FILE="${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake" \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$HOME/.cargo/boringssl/build-x86_64" -j$(nproc)
+
+      - name: Configure Cargo NDK Linker
+        run: |
+          mkdir -p .cargo
+          NDK_BIN="${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          cat <<EOF >> .cargo/config.toml
+          [target.x86_64-linux-android]
+          ar = "${NDK_BIN}/llvm-ar"
+          linker = "${NDK_BIN}/x86_64-linux-android24-clang"
+          EOF
+
+      - name: Build OhMyKeymint Zip
+        run: python3 build.py --release --abi x86_64
+
+      - name: Upload Zip Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OhMyKeymint-x86_64
+          path: target/OhMyKeymint-release-x86_64-*.zip
